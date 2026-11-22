@@ -1,0 +1,3 @@
+task,sample_id,reference_id,source,expected,observed_label,score,notes
+
+verification,P01-test,P01-enrollment,participant-provided,same person,cosine similarity,0.8372036218643188,Distinct photos; pretrained VGGFace2; local CPU run
