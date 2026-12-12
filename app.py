@@ -1,139 +1,133 @@
+import io, json, secrets
 import streamlit as st
 import torch
-from PIL import Image, ImageOps
-from facenet_pytorch import MTCNN, InceptionResnetV1
-from transformers import pipeline
+from decisions import challenge_result, turn_offset, verdict
+from models import verification_models, combined_detector, read_photo, embedding, face_crop
 
-@st.cache_resource
-def verification_models():
-    return MTCNN(keep_all=True, thresholds=[0.6, 0.7, 0.95], device="cpu"), InceptionResnetV1(pretrained="vggface2").eval()
+st.set_page_config(page_title="Face verification | DSC 4354")
+s = st.session_state
+s.setdefault("log", [])
+s.setdefault("key_id", 0)
 
-@st.cache_resource
-def deepfake_detector():
-    return pipeline("image-classification", model="dima806/deepfake_vs_real_image_detection", device=-1)
+def reset():
+    s.key_id += 1
+    s.pop("attempt", None)
+    s.pop("reference", None)
 
-def read_photo(upload):
-    with Image.open(upload) as source:
-        return ImageOps.exif_transpose(source).convert("RGB")
+def score(raw):
+    photo = read_photo(io.BytesIO(raw))
+    detector, encoder = verification_models()
+    v = embedding(photo, detector, encoder)
+    sim = torch.nn.functional.cosine_similarity(s.reference, v).item()
+    p, a = combined_detector().predict(face_crop(photo, detector))
+    points = detector.detect(photo, landmarks=True)[2]
+    if points is None or len(points) != 1:
+        raise ValueError("Need exactly one visible face.")
+    verdict(sim,p,a)
+    return (sim,p,a), turn_offset(points[0])
 
-def embedding(image, detector, encoder):
-    faces = detector(image)
-    if faces is None or len(faces) != 1:
-        raise ValueError("Choose a photo with exactly one clearly visible face.")
-    with torch.inference_mode():
-        return encoder(faces)
+def record(attempt, result):
+    s.log.append(dict(attempt, decision=result))
+    s.pop("attempt", None)
+    s.key_id += 1
 
-st.title("Face verification and deepfake detection")
-st.caption("Local class demo. Enrollment lasts for this browser session.")
-reference = st.file_uploader("Enrollment photo", type=["jpg", "jpeg", "png"])
-consent = st.checkbox("I have permission to use this photo for enrollment.")
-if st.button("Enroll", disabled=reference is None or not consent):
-    try:
-        detector, encoder = verification_models()
-        st.session_state["reference"] = embedding(read_photo(reference), detector, encoder)
-        st.session_state.pop("challenge", None)
-        st.success("Face enrolled.")
-    except (ValueError, OSError) as error:
-        st.error(str(error))
-if st.button("Clear enrollment"):
-    st.session_state.pop("reference", None)
-    st.session_state.pop("challenge", None)
-probe = st.file_uploader("Test photo (consented or approved benchmark)", type=["jpg", "jpeg", "png"])
-if st.button("Verify face", disabled=probe is None or "reference" not in st.session_state):
-    try:
-        detector, encoder = verification_models()
-        vector = embedding(read_photo(probe), detector, encoder)
-        score = torch.nn.functional.cosine_similarity(st.session_state["reference"], vector)
-        st.metric("Face cosine similarity", f"{score.item():.4f}")
-    except (ValueError, OSError) as error:
-        st.error(str(error))
-
-if st.button("Analyze photo", disabled=probe is None):
-    try:
-        scores = deepfake_detector()(read_photo(probe), top_k=2)
-        st.subheader("Deepfake detector output")
-        st.json(scores)
-    except (ValueError, OSError) as error:
-        st.error(str(error))
-from decisions import MATCH, verdict, turn_offset
-import secrets
-
-@st.cache_resource
-def combined_detector():
-    from portrait_detector import PortraitDetector
-    return PortraitDetector()
-
-def record_trial(stage, identity, portrait, ai, decision, movement=None):
-    st.session_state.setdefault("trial_results", []).append({
-        "stage": stage, "identity_similarity": identity,
-        "portrait_fake": portrait, "siglip_ai": ai, "decision": decision,
-        "directional_motion": movement,
-    })
-
-st.header("Prototype login")
-st.caption("Use a webcam for live login. Upload mode evaluates saved samples. Identity threshold 0.70 is provisional.")
-mode = st.radio("Login input", ["Webcam", "Saved sample"])
-capture = st.camera_input("Capture a front-facing login photo") if mode == "Webcam" else probe
-if st.button("Log in", disabled=capture is None or "reference" not in st.session_state):
-    st.session_state.pop("challenge", None)
-    try:
-        capture.seek(0)
-        photo = read_photo(capture)
-        detector, encoder = verification_models()
-        vector = embedding(photo, detector, encoder)
-        similarity = torch.nn.functional.cosine_similarity(st.session_state["reference"], vector).item()
-        portrait, ai = combined_detector().predict(photo)
-        answer = verdict(similarity, portrait, ai)
-        st.write("Evaluated capture", capture.name)
-        st.metric("Identity cosine similarity", f"{similarity:.4f}")
-        st.write(f"Portrait fake score {portrait:.6f} (cutoff 0.50) | SigLIP AI score {ai:.6f} (cutoff 0.99)")
-        stage_result = "Challenge requested" if answer == "Accept" and mode == "Webcam" else answer
-        record_trial(mode, similarity, portrait, ai, stage_result)
-        if answer == "Accept" and mode == "Webcam":
-            _, _, points = detector.detect(photo, landmarks=True)
-            if points is None or len(points) != 1:
-                raise ValueError("Could not locate one face for the challenge.")
-            st.session_state.challenge = (secrets.choice([-1, 1]), turn_offset(points[0]), secrets.token_hex(8))
-            st.info("Identity and detector checks passed. Complete the head turn.")
-        elif answer == "Accept":
-            st.success("Accept (saved-sample test only)")
+def show(row):
+    st.caption("Policy " + row.get("policy","v1"))
+    st.markdown("**" + row["case"] + " / " + row["source"] + "**")
+    for i, frame in enumerate(row["frames"]):
+        m,p,a = frame["scores"]
+        label = "Front" if not i else ("Center" if i == row.get("center_step") else f"Pose {i}")
+        st.text(f"{label:6}   Match {m:.4f}   Fake {p:.6f}   AI {a:.6f}   Shift {frame['shift']:+.3f}")
+    if "decision" in row:
+        result = row["decision"]
+        if result == "Accept":
+            st.success("Accept | Live login successful")
+        elif "Reject" in result:
+            st.error(result)
         else:
-            st.error(answer)
-    except Exception as error:
-        st.error(f"Login incomplete: {error}")
+            st.warning(result)
 
-if "challenge" in st.session_state:
-    direction, baseline, token = st.session_state.challenge
-    side = "left" if direction < 0 else "right"
-    st.write(f"Turn your head so your nose moves toward the {side} edge of the captured image.")
-    response = st.camera_input("Capture your response", key=token)
-    if st.button("Check response", disabled=response is None):
-        st.session_state.pop("challenge")
+st.title("Face verification")
+st.caption("DSC 4354  /  Local session  /  Use only with consent")
+st.write("Match ≥ 0.70  ·  Portrait fake < 0.50  ·  Opposite shifts ≥ 0.12 in magnitude")
+st.caption("v3.1 | Saved images also require SigLIP AI < 0.99. Webcam AI scores are advisory. Shift measures nose movement in eye-width units.")
+if st.sidebar.button("Clear participant and trial history"):
+    reset()
+    s.log = []
+    st.rerun()
+if st.sidebar.button("Load models before demo"):
+    verification_models()
+    combined_detector()
+    st.sidebar.success("Models ready")
+if "reference" not in s:
+    st.subheader("1  /  Enroll a participant")
+    consent = st.checkbox("The participant agreed to this demonstration.",key=f"ok{s.key_id}")
+    method = st.radio("Enrollment source", ["Camera","Photos"])
+    if method == "Camera":
+        img = st.camera_input("Look straight ahead", key=f"en{s.key_id}")
+        photos = [img] if img else []
+    else:
+        photos = st.file_uploader("Reference photos",type=["jpg","jpeg","png","webp"],accept_multiple_files=True,key=f"ref{s.key_id}")
+    if st.button("Enroll", disabled=not photos or not consent):
         try:
-            response.seek(0)
-            photo = read_photo(response)
-            detector, encoder = verification_models()
-            vector = embedding(photo, detector, encoder)
-            _, _, points = detector.detect(photo, landmarks=True)
-            similarity = torch.nn.functional.cosine_similarity(st.session_state["reference"], vector).item()
-            portrait, ai = combined_detector().predict(photo)
-            answer = verdict(similarity, portrait, ai)
-            offset = (turn_offset(points[0]) - baseline) * direction
-            st.write(f"Identity {similarity:.4f} | Portrait fake {portrait:.6f} | SigLIP AI {ai:.6f} | Requested turn {offset:.3f} (minimum 0.12)")
-            if answer == "Accept" and offset < 0.12:
-                answer = "Reject (suspected fake or spoof)"
-            record_trial("Webcam response", similarity, portrait, ai, answer, offset)
-            if answer == "Accept" and offset >= 0.12:
-                st.success("Accept")
-            else:
-                st.error(answer if answer != "Accept" else "Reject (suspected fake or spoof)")
-        except Exception as error:
-            st.error(f"Challenge incomplete: {error}")
-
-if st.session_state.get("trial_results"):
-    import json
-    with st.expander("Trial results"):
-        st.json(st.session_state.trial_results)
-        st.download_button("Download scores", json.dumps(st.session_state.trial_results, indent=2),
-                           file_name="part2-trials.json", mime="application/json")
-
+            det, enc = verification_models()
+            vectors = [embedding(read_photo(io.BytesIO(x.getvalue())), det, enc) for x in photos]
+            s.reference = torch.nn.functional.normalize(torch.stack(vectors).mean(0),dim=-1)
+            s.key_id += 1
+            st.rerun()
+        except Exception as e:
+            st.error(str(e))
+else:
+    st.success("Participant enrolled for this session")
+    if st.sidebar.button("Change participant"):
+        reset()
+        st.rerun()
+    st.subheader("2  /  Verify")
+    if "attempt" not in s:
+        source = st.radio("Input",["Webcam","Saved image"])
+        capture = (st.camera_input("Capture the front view",key=f"front{s.key_id}") if source=="Webcam"
+                   else st.file_uploader("Score a JPG, PNG or WebP without granting login",type=["jpg","jpeg","png","webp"],key=f"file{s.key_id}"))
+        if st.button("Evaluate",disabled=capture is None):
+            try:
+                scores,base = score(capture.getvalue())
+                row = dict(policy="v3.1",case=f"Trial {len(s.log)+1}",source=source,frames=[dict(scores=scores,shift=0)],baseline=base)
+                decision = verdict(*scores, saved=source == "Saved image")
+                if decision != "Accept":
+                    record(row,decision)
+                elif source=="Saved image":
+                    record(row,"Image checks passed. No login or liveness test.")
+                else:
+                    row["center_step"] = secrets.choice((2, 3))
+                    s.attempt = row
+                st.rerun()
+            except Exception as e:
+                st.error(f"Incomplete trial. No login. {e}")
+    else:
+        row = s.attempt
+        show(row)
+        step = len(row["frames"])
+        if st.button("Cancel challenge"):
+            record(row,"Incomplete challenge")
+            st.rerun()
+        prompt = ("Turn to either side" if step == 1 else
+                  "Face straight ahead again" if step == row["center_step"] else
+                  "Turn to the side opposite your FIRST turn")
+        st.subheader(f"Pose {step} of 3")
+        shot = st.camera_input(prompt,key=f"turn{s.key_id}_{step}")
+        if shot:
+            try:
+                scores,offset = score(shot.getvalue())
+                row["frames"].append(dict(scores=scores,shift=offset-row["baseline"]))
+                if step==3:
+                    record(row,challenge_result(row["frames"], row["center_step"]))
+                st.rerun()
+            except Exception as e:
+                record(row,"Incomplete capture")
+                st.error(f"No login. {e}")
+                st.button("Return to start")
+if s.log:
+    st.subheader(f"Last recorded trial  /  #{len(s.log)}")
+    show(s.log[-1])
+    with st.expander("All trials"):
+        st.json(s.log)
+    st.download_button("Download scores only",json.dumps(s.log,indent=2),"trials.json","application/json")

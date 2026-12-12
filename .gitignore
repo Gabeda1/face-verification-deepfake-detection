@@ -1,9 +1,7 @@
-.venv/
-__pycache__/
-private/
-*.jpg
-*.jpeg
-*.png
-*.pt
-*.npy
-
+*
+!.gitignore
+!/*.py
+!/Start.cmd
+!/README.md
+!/requirements.txt
+!/Presentation.html

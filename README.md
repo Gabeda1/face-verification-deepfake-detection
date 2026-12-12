@@ -1,68 +1,79 @@
-# Face verification and deepfake detection
-November 22 setup milestone. Local CPU prototype for two teammates.
+# DSC 4354 · Face verification and deepfake detection
 
-## Run in VS Code on Windows
-Use 64-bit Python 3.10. In PowerShell from this folder:
+Team repository (from Part 2) https://github.com/Gabeda1/face-verification-deepfake-detection
 
-```powershell
-py -3.10 -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m streamlit run app.py
-```
+## Run locally
 
-The first model load needs internet access and downloads pretrained weights. Record your Python version and the output of pip freeze once a clean install succeeds.
+Extract the whole ZIP. On the original Windows demo machine double-click Start.cmd. It checks for the earlier classroom environment and weights under Documents/Codex/2026-11-21/new-chat. Otherwise it uses the Windows Python launcher and a local virtual environment. Keep the window open. If Streamlit asks for an optional email, press Enter to skip it. Use the exact local URL it prints, allow camera access and click Load models before demo. Stop with Ctrl+C.
 
-## Milestone tests
-1. Obtain signed consent before collecting any participant images. Keep forms, photos and saved embeddings outside Git. The checkbox records an acknowledgment only.
-2. Enroll one clear photo. Analyze a different consented photo of the same participant, then one of a different consented participant. Record both cosine scores. Larger scores indicate more similar embeddings. No decision threshold has been calibrated.
-3. Analyze one labeled real and one labeled fake benchmark image. Record the dataset, sample identifiers, expected labels and both output scores. The classifier receives the original image. MTCNN crops faces for the identity model.
-4. Test a group photo or empty scene. Enrollment should ask for exactly one face.
-5. Save deidentified results in results.csv. Record disagreements as observed. A successful inference means the model produced output.
-6. Reproduce on the second teammate's machine.
+For a clean installation use 64-bit Python 3.11, internet access and a webcam. Run these commands in the extracted folder.
 
-## Suggested division
-Gabe: face preprocessing, enrollment, same/different-person tests.
-Partner: select licensed benchmark samples, run deepfake tests and record provenance.
-Both: review results and verify setup from a fresh clone.
+    python -m venv .venv
+    .venv\Scripts\python.exe -m pip install -r requirements.txt
+    .venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
 
-## Models
-https://github.com/timesler/facenet-pytorch
-https://huggingface.co/dima806/deepfake_vs_real_image_detection
+On macOS or Linux use python3.11 to create the environment and .venv/bin/python for the last two commands. The first load downloads large model weights. If the Windows launcher cannot find Python, use the manual commands with your installed interpreter. If a camera is busy, close other video apps and allow access in the browser. Keep the same tab through all trials. Refreshing can reset enrollment.
 
+## Rehearsal and live demonstration
 
-## Enrollment and verification result
-On Windows with Python 3.12.5, MTCNN detected one face in each of two distinct participant-provided photos. The car selfie served as the enrollment reference, and the indoor portrait served as the probe. Each crop was 160 by 160 pixels. FaceNet (InceptionResnetV1 with VGGFace2 weights) produced a cosine similarity of 0.8372 on CPU. This single same-person trial demonstrates inference. A decision threshold and accuracy estimate would require additional labeled comparisons.
+Prepare a consenting volunteer and two private still images of that volunteer, a genuine frontal photo and a synthetic version. Keep both off GitHub. Choose someone who has no profile in this session. A second phone can display the real photo. A JPG or PNG on the laptop works for testing the fake.
 
-In the app, select the enrollment photo, confirm permission, and click Enroll. Select the second image under Test photo and click Verify face. Analyze photo runs the separate deepfake classifier. Clear enrollment removes the session reference.
+1. Clear participant and trial history. Enroll using Camera, consent and a fresh front view. Take a separate front capture using Webcam, press Evaluate and turn to either side. Then follow both prompts in order. The app randomly asks you to face forward either before or after the opposite turn. Forward requires an absolute shift below 0.12. Keep both eyes visible. Wait for the final live login message.
+2. Keep the same reference. Select Saved image. Evaluate the fake. Either portrait >= 0.50 or saved-image AI >= 0.99 triggers the fake check. If presenting via webcam instead, keep the same image in view throughout. A wrong-person or movement rejection alone does not demonstrate deepfake detection.
+3. Select Webcam. Present the real photo on a separate display for the front view and all three pose prompts. Keep the display stationary and the actual volunteer out of frame. Look for a passing identity and portrait result followed by missing opposite turns. A file upload cannot demonstrate this. A failure to locate a face is inconclusive.
+4. Download scores only before clearing. Open Presentation.html in a browser, use F11 and arrow keys. On slide 8 load trials.json locally. The file stays in the browser and must be reselected after refresh. Scroll for additional trials. Keep scores private. Clear the app after use.
+5. For each attempt report the input, expected outcome, observed reason and whether it matched. Record incomplete attempts separately. Repeat each condition if time allows and keep failures. A false accept is an unauthorized live login. A false reject is a legitimate participant denied login. Keep the thresholds fixed during evaluation.
 
-The Streamlit test supplied the two files in memory and exercised the actual enrollment, verification and clearing buttons. The app displayed 0.8372. The native file picker was not exercised.
+## Speaking plan
 
-## Part 2 functional prototype
+One member explains enrollment and verification on slides 1–5. The other explains poses, the log and trained detectors on slides 6–9. Discuss the evidence, missed upload and limits on slides 10–13 together. Then switch to the app. One member operates the camera while the other explains the displayed scores. Enroll a new consenting volunteer on the spot and test both the synthetic and genuine pictures of that same volunteer. Keep a private record of trial numbers. Explain any misses. Slide 8 reads the local scores file.
 
-Start the app using the Windows setup commands above (64-bit Python 3.10). Allow the first run to download the checkpoints. Enrollment requires one face. The reference lives in the current Streamlit session. The original Analyze photo button runs the Part 1 baseline. Use **Log in** for the integrated Part 2 decision.
+## Implementation and limits
 
-In Webcam mode, take a front-facing photo. The app compares it with the reference using FaceNet and runs both detection checkpoints. If either fake score crosses its cutoff, it rejects the attempt. Otherwise it requires a cosine similarity of at least 0.70. A matching webcam attempt then receives a random left/right head-turn prompt. The second capture must also pass identity and detection. The app compares nose displacement relative to eye spacing between captures. It requires at least 0.12 in the requested direction. Each response consumes its challenge. This is an experimental two-frame check. Its thresholds and replay resistance still need evaluation. Saved sample mode reports model decisions on existing images and does not count as a live login.
+models.py locates one face using MTCNN, encodes it with InceptionResnetV1 trained on VGGFace2 and crops a 35% margin for classifiers. portrait_detector.py uses the ONNX portrait classifier and a general SigLIP model. decisions.py applies cosine >= 0.70, portrait fake < 0.50 and opposite signed turns of magnitude >= 0.12 relative to the initial nose offset. These provisional cutoffs have no population-level calibration. On webcam captures the AI score remains advisory. Saved images trigger rejection at SigLIP AI >= 0.99 or portrait >= 0.50. Genuine uploads may trigger false alarms. Trials are numbered automatically. Note which trial number corresponds to each test. Uploaded files cannot grant login. Enrollment assumes a trusted operator. Snapshot movement cannot establish continuous presence or rule out prerecorded motion. This is a classroom prototype.
 
-### Model sources
+## Reproduce checks
 
-- FaceNet InceptionResnetV1 with VGGFace2 weights and MTCNN: https://github.com/timesler/facenet-pytorch
-- Portrait classifier and quantized ONNX checkpoint: https://huggingface.co/ChrisBeischl/LoRA-deepfake-detection
-- SigLIP classifier: https://huggingface.co/Ateeqq/ai-vs-human-image-detector
+    python test_rules.py
+    python replay_check.py path/to/authorized_frontal_photo.jpg
+    python probe.py path/to/authorized_frontal_photo.jpg
 
-The combined detector uses the Part 1 score direction and cutoffs (portrait fake score >= 0.50 or SigLIP AI score >= 0.99). Part 1 measured 96/100 on its separate portrait benchmark. This is distinct from live authentication accuracy.
+The first uses synthetic scores. The second replaces camera widgets with repeated bytes and exercises real inference through Streamlit AppTest. The last scores the original and mirror. Use a real single-face test photo that passes the portrait gate. A different photo may yield different results. The bundled tests contain no images.
 
-### December 6 demonstration and evidence
+Observed in the existing Windows environment with the cached benchmark-real.jpg, identical frames gave cosine 1.0000, portrait 0.00000889, advisory 0.000138 and three zero shifts in the revised replay test. The app rejected for liveness. The mirror scored 0.9540 and 0.00007560 for identity and portrait. The earlier live login in Part 2 used two turns. Rehearse the new sequence before presentation.
 
-Obtain signed consent before collecting participant captures. Keep forms and raw biometric inputs outside Git. Submit required forms privately with the assignment. For the screenshots, capture the enrollment confirmation, a completed webcam login with visible scores, and a fake rejection with visible scores. A model-load error is an incomplete trial.
+## Repository handoff
 
-Use the same consented enrollment and fixed thresholds for the live evaluation. Record each result as observed, including incorrect accepts and rejects. For the photo and replay trials, use the instructor's assigned level names if specified. Record input medium, expected decision, actual decision, identity score, portrait score, SigLIP score, challenge result if reached, and screenshot filename. Remaining work includes camera testing across lighting conditions, collecting preliminary photo and replay results, and evaluating the challenge across participants.
+Use a new branch of the team repository. Copy these extracted source files including .gitignore into its root. Review tracked files separately because ignore rules do not remove existing tracked images. Do not publish participant photos, face screenshots, videos, embeddings, trial logs, consent forms, weights or environment folders. Review the staged diff before the team publishes. Verify the repository link and test on the actual presentation laptop.
 
-AI use: ChatGPT/Codex assisted with drafting the model integration, interface, decision checks, and documentation. Preliminary physical-camera outcomes must be recorded from actual trials.
+## Model references
 
-### Running the December 6 demo
+- https://github.com/timesler/facenet-pytorch
+- https://huggingface.co/ChrisBeischl/LoRA-deepfake-detection
+- https://huggingface.co/Ateeqq/ai-vs-human-image-detector
 
-On Windows, extract the project folder and double-click Run_Prototype.cmd. Use Python 3.10-3.12 (64-bit) and allow the first model download. In the existing development workspace the launcher can reuse downloaded checkpoints. A clean checkout downloads them from their published sources. Load the app in your browser on localhost, allow the camera, and use the **Log in** control. The **Trial results** panel exports numerical observations without pictures or embeddings. Keep the JSON with your test notes and record which physical presentation each trial used.
+## v2 failure analysis and retest
 
-### Recorded Part 2 observations
+The reported fake produced match 0.703431, portrait 0.000073 and AI 0.999408. The original upload check missed it because the portrait classifier scored it low and AI was advisory. No login occurred. Replaying those scores in the new saved-image path triggered suspected synthetic image. This is a regression test using known scores, not independent evaluation. Model weights are unchanged.
 
-The app was exercised through the Streamlit interface using real CPU inference. Enrollment of public benchmark test row 3000 succeeded. Its mirrored copy was accepted in saved-sample mode (cosine 0.9540, portrait fake 0.000013, SigLIP AI 0.000166). Drin's supplied DeepFakePhoto.jpg was rejected as suspected fake (0.0571, 0.002439, 0.999944 respectively). A mirrored public RDJ reference was incorrectly rejected (0.9440, 0.000005, 0.999868). Do not treat these individual trials as an accuracy estimate. In a separate landmark check an unchanged digital photo gave zero movement against the 0.12 minimum. A physical photo, screen replay and participant webcam login remain to be recorded.
+Choose Photos to enroll the original, then Saved image to evaluate the fake. For a control, repeat with a separate genuine photo. Save both outcomes, including false positives. For the live demonstration use a consenting participant. The webcam uses a separate liveness challenge. The general AI detector cannot establish the specific manipulation technique.
+
+## AI tool usage log
+
+We used AI coding assistants (ChatGPT and Claude) while building this project. Where they helped:
+
+- Drafting and refactoring the Streamlit app, the decision logic and the helper modules (app.py, decisions.py, models.py, portrait_detector.py).
+- Debugging setup and model issues: the macOS certificate error on the FaceNet weight download, the ONNX and transformers wiring, and the deepfake detector's reversed labels (which we handle by flipping the ONNX output).
+- Writing the unit tests (test_rules.py) and the replay and probe check scripts (replay_check.py, probe.py).
+- Drafting and styling the slide deck (Presentation.html) and tightening wording in this README.
+
+ChatGPT also reviewed the rubric, added random pose ordering and helped test the decision logic. Trial scores, screenshots and example images were supplied during troubleshooting. The code package excludes these private materials. Use only authorized samples.
+
+## Model and data notes
+
+The ChrisBeischl model adapts a ViT-B/16 using low-rank updates to attention layers. It was trained on 140K Real and Fake Faces, with Flickr photos and StyleGAN2 examples. The ONNX classifier consumes a normalized 224 by 224 crop after resizing. Attention combines patches to capture learned cues such as inconsistent texture. The app converts the real-class logit into a fake score using sigmoid of the negated logit. It cannot diagnose specific artifacts.
+
+The Ateeqq SigLIP classifier processes the same face region with its own image processor. Its transformer combines patch features for two-class image classification. The model card reports 60,000 AI images and 60,000 human images. Texture and compression patterns can influence classification, and a high score is not proof of a face swap. The webcam false alarm is why this model gates uploads only.
+
+Benchmark source https://huggingface.co/datasets/TheKernel01/140k-Real-and-Fake-Faces
+See the three model links above. The earlier scores come from the team Part 2 report and the reported saved-image trial. This project uses Streamlit, PyTorch, torchvision, Pillow, Transformers, Hugging Face Hub and ONNX Runtime.
